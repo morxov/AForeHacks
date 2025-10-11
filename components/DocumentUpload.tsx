@@ -19,10 +19,7 @@ export default function DocumentUpload({ onAnalysisStart, onAnalysisComplete }: 
     const file = acceptedFiles[0];
     if (!file) return;
 
-    if (file.type !== 'application/pdf') {
-      setError('Please upload a PDF file');
-      return;
-    }
+    // For MVP demo, accept any file type
 
     try {
       setError(null);
@@ -67,7 +64,7 @@ export default function DocumentUpload({ onAnalysisStart, onAnalysisComplete }: 
       <div className="border-2 border-dashed rounded-lg p-8 text-center border-gray-300 hover:border-gray-400">
         <input
           type="file"
-          accept=".pdf"
+          accept="*"
           onChange={handleFileChange}
           className="hidden"
           id="file-upload"
@@ -88,13 +85,13 @@ export default function DocumentUpload({ onAnalysisStart, onAnalysisComplete }: 
           
           <div>
             <p className="text-lg font-medium text-gray-900">
-              Upload M&A Agreement
+              Upload M&A Agreement (Demo)
             </p>
             <p className="text-sm text-gray-500 mt-1">
-              Click to select your PDF file
+              Click to select any file - we'll analyze a sample M&A agreement
             </p>
             <p className="text-xs text-gray-400 mt-2">
-              Supports PDF files up to 10MB
+              MVP Demo: Uses sample agreement for analysis
             </p>
           </div>
         </div>

@@ -1,8 +1,20 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
-const genAI = new GoogleGenerativeAI(process.env.GOOGLE_GEMINI_API_KEY || '');
+const apiKey = process.env.GOOGLE_GEMINI_API_KEY;
+if (!apiKey) {
+  console.error('GOOGLE_GEMINI_API_KEY is not set');
+}
+const genAI = new GoogleGenerativeAI(apiKey || '');
 
-export const geminiModel = genAI.getGenerativeModel({ model: 'gemini-pro' });
+// Try different model names that might work
+const modelNames = [
+  'gemini-1.5-pro',
+  'gemini-pro', 
+  'models/gemini-1.5-pro',
+  'models/gemini-pro'
+];
+
+export const geminiModel = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
 export async function generateContent(prompt: string): Promise<string> {
   try {
