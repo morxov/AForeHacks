@@ -59,6 +59,19 @@ export interface AnalysisResult {
     overallRisk: RiskLevel;
   };
   completedAt: Date;
+  // New presentation fields
+  presentationScript?: {
+    title: string;
+    slides: Array<{
+      title: string;
+      content: string[];
+      speakerNotes: string;
+      slideType: string;
+    }>;
+    totalDuration: string;
+  };
+  powerpointUrl?: string;
+  audioUrl?: string;
 }
 
 export interface AgentState {

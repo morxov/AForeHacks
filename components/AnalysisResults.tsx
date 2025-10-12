@@ -4,6 +4,7 @@ import { AnalysisResult, RiskLevel } from '@/types';
 import RiskSummary from './RiskSummary';
 import ClauseTable from './ClauseTable';
 import RiskFlagsTable from './RiskFlagsTable';
+import PresentationViewer from './PresentationViewer';
 
 interface AnalysisResultsProps {
   result: AnalysisResult;
@@ -80,6 +81,9 @@ export default function AnalysisResults({ result, onNewAnalysis }: AnalysisResul
           </div>
         </div>
       </div>
+
+      {/* AI-Generated Presentation */}
+      <PresentationViewer result={result} />
 
       {/* Risk Summary */}
       <RiskSummary summary={result.summary} />

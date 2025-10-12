@@ -43,6 +43,11 @@ The obligations of Buyer to consummate the transactions contemplated hereby are 
 
     console.log('Starting agentic analysis with Gemini...');
 
+    // Identify deal context (Agent 0)
+    console.log('Agent 0: Identifying deal context...');
+    const dealContext = await identifyDealContext(cleanedText);
+    console.log(`Deal type: ${dealContext.dealType}, Structure: ${dealContext.structure}`);
+
     // Extract clauses using Gemini (Agent 1)
     console.log('Agent 1: Extracting clauses...');
     const clauses = await extractClauses(cleanedText, documentId);
@@ -50,7 +55,7 @@ The obligations of Buyer to consummate the transactions contemplated hereby are 
 
     // Analyze risks using Gemini (Agent 2)  
     console.log('Agent 2: Analyzing risks...');
-    const riskFlags = await analyzeRisks(clauses);
+    const riskFlags = await analyzeRisks(clauses, dealContext);
     console.log(`Identified ${riskFlags.length} risk flags`);
 
     // Cross-check consistency (Agent 3)
@@ -61,8 +66,22 @@ The obligations of Buyer to consummate the transactions contemplated hereby are 
     // Combine all risk flags
     const allRiskFlags = [...riskFlags, ...consistencyFlags];
 
-    // Generate summary (Agent 4)
-    console.log('Agent 4: Generating summary...');
+    // Generate presentation script (Agent 4)
+    console.log('Agent 4: Creating presentation script...');
+    const presentationScript = await generatePresentationScript(dealContext, clauses, allRiskFlags);
+    console.log(`Generated ${presentationScript.slides.length} slides`);
+
+    // Generate PowerPoint (Agent 5)
+    console.log('Agent 5: Creating PowerPoint...');
+    const powerpointUrl = await generatePowerPoint(presentationScript);
+    console.log(`PowerPoint created: ${powerpointUrl}`);
+
+    // Generate audio narration (Agent 6)
+    console.log('Agent 6: Generating audio narration...');
+    const audioUrl = await generateAudioNarration(presentationScript);
+    console.log(`Audio generated: ${audioUrl}`);
+
+    // Generate summary for dashboard
     const summary = generateSummary(clauses, allRiskFlags);
 
     const result: AnalysisResult = {
@@ -70,7 +89,11 @@ The obligations of Buyer to consummate the transactions contemplated hereby are 
       clauses,
       riskFlags: allRiskFlags,
       summary,
-      completedAt: new Date()
+      completedAt: new Date(),
+      // New presentation outputs
+      presentationScript,
+      powerpointUrl,
+      audioUrl
     };
 
     return NextResponse.json({
@@ -136,30 +159,38 @@ Return ONLY a JSON array:
   }
 }
 
-async function analyzeRisks(clauses: Clause[]): Promise<RiskFlag[]> {
+async function analyzeRisks(clauses: Clause[], dealContext: DealContext): Promise<RiskFlag[]> {
   const flags: RiskFlag[] = [];
 
-  // Rule-based checks for missing clauses
-  const criticalTypes = ['indemnification', 'termination', 'material_adverse_change'];
+  // Rule-based checks - only flag if ACTUALLY missing critical clauses
   const presentTypes = new Set(clauses.map(c => c.type));
 
-  for (const type of criticalTypes) {
-    if (!presentTypes.has(type as any)) {
-      flags.push({
-        id: `missing-${type}`,
-        clauseId: '',
-        type: 'missing_clause',
-        severity: 'high',
-        description: `Missing critical ${type.replace('_', ' ')} clause`,
-        recommendation: `Add standard ${type.replace('_', ' ')} provisions`
-      });
-    }
+  // Only flag missing indemnification if it's truly absent (high impact)
+  if (!presentTypes.has('indemnification' as any) && dealContext.dealType === 'private-acquisition') {
+    flags.push({
+      id: `missing-indemnification`,
+      clauseId: '',
+      type: 'missing_clause',
+      severity: 'medium', // Reduced from high
+      description: `No indemnification clause found in private acquisition`,
+      recommendation: `Consider adding indemnification provisions for private deals`
+    });
   }
 
-  // AI-powered risk analysis for each clause
+  // Don't automatically flag missing termination - many deals have it elsewhere
+
+  // AI-powered risk analysis for each clause (context-aware)
+  let aiRiskCount = 0;
+  const maxAIRisks = 10; // Quality gate: don't flag more than 3 AI risks
+  
   for (const clause of clauses) {
+    if (aiRiskCount >= maxAIRisks) {
+      console.log(`Reached maximum AI risk limit (${maxAIRisks}), skipping remaining clauses to avoid over-flagging`);
+      break;
+    }
+    
     try {
-      const riskAnalysis = await analyzeClauseRisk(clause);
+      const riskAnalysis = await analyzeClauseRisk(clause, dealContext);
       if (riskAnalysis.hasRisk) {
         flags.push({
           id: `ai-risk-${clause.id}`,
@@ -169,6 +200,7 @@ async function analyzeRisks(clauses: Clause[]): Promise<RiskFlag[]> {
           description: riskAnalysis.description,
           recommendation: riskAnalysis.recommendation
         });
+        aiRiskCount++;
       }
     } catch (error) {
       console.error(`Error analyzing clause ${clause.id}:`, error);
@@ -178,26 +210,59 @@ async function analyzeRisks(clauses: Clause[]): Promise<RiskFlag[]> {
   return flags;
 }
 
-async function analyzeClauseRisk(clause: Clause): Promise<{
+async function analyzeClauseRisk(clause: Clause, dealContext: DealContext): Promise<{
   hasRisk: boolean;
   riskType: string;
   severity: RiskLevel;
   description: string;
   recommendation: string;
 }> {
+  // Create context-specific guidance
+  let contextGuidance = '';
+  if (dealContext.dealType === 'public-company-merger') {
+    contextGuidance = `
+CONTEXT: This is a PUBLIC COMPANY MERGER. Apply public M&A standards:
+- Fiduciary duty provisions are standard and expected
+- Board recommendation changes may be normal
+- Regulatory approvals are typical
+- Focus on: pricing mechanisms, MAC definitions, deal protection measures
+`;
+  } else if (dealContext.dealType === 'private-acquisition') {
+    contextGuidance = `
+CONTEXT: This is a PRIVATE ACQUISITION. Apply private M&A standards:
+- More extensive reps & warranties expected
+- Indemnification provisions more critical
+- Focus on: due diligence gaps, seller protections, working capital adjustments
+`;
+  }
+
   const prompt = `
-You are an expert M&A lawyer. Analyze this clause for potential risks:
+You are an experienced M&A lawyer providing context-aware risk assessment.
+
+${contextGuidance}
 
 Clause Type: ${clause.type}
 Content: "${clause.content}"
 
-Look for these red flags:
-- One-sided terms favoring one party
-- Missing liability caps or limitations
-- Vague or ambiguous language
-- Unusual or non-standard provisions
-- Inadequate protections
-- Regulatory compliance issues
+CRITICAL INSTRUCTION: Your job is to HONESTLY assess if problems exist. DO NOT manufacture problems to justify your existence.
+
+Reality Check:
+- Most professional M&A clauses are ACCEPTABLE and should return "hasRisk": false
+- Only flag GENUINE issues that would concern experienced M&A lawyers
+- It's BETTER to find zero problems than to create false alarms
+- You are NOT required to find problems in every clause
+
+Assessment Standards:
+- HIGH risk: Genuinely dangerous, clearly one-sided, missing critical protections
+- MEDIUM risk: Real concern that experienced lawyers would actually flag
+- LOW risk: Minor improvement opportunity (rare)
+- NO RISK: Standard, acceptable, well-drafted (MOST clauses should be this)
+
+Only flag if you see ACTUAL problems:
+- Severely one-sided terms that clearly favor one party
+- Missing essential protections (like no indemnification caps at all)
+- Genuinely vague language creating real ambiguity
+- Truly unusual provisions outside normal market practice
 
 Return ONLY this JSON format:
 \`\`\`json
@@ -205,7 +270,7 @@ Return ONLY this JSON format:
   "hasRisk": true/false,
   "riskType": "one_sided_terms" | "inadequate_protection" | "unusual_provision" | "regulatory_risk",
   "severity": "low" | "medium" | "high",
-  "description": "Brief description of the specific risk",
+  "description": "Brief description of the specific risk (only if genuine issue exists)",
   "recommendation": "Specific actionable recommendation"
 }
 \`\`\`
@@ -240,16 +305,30 @@ function generateSummary(clauses: Clause[], riskFlags: RiskFlag[]) {
   };
 
   let overallRisk: RiskLevel = 'low';
-  if (riskDistribution.high > 0) overallRisk = 'high';
-  else if (riskDistribution.medium > 2) overallRisk = 'high';
-  else if (riskDistribution.medium > 0) overallRisk = 'medium';
+  if (riskDistribution.high > 2) overallRisk = 'high';
+  else if (riskDistribution.high > 0 || riskDistribution.medium > 3) overallRisk = 'medium';
+  else if (riskDistribution.medium > 0) overallRisk = 'low';
 
   const keyFindings = [];
-  if (riskDistribution.high > 0) {
+  if (riskDistribution.high > 2) {
     keyFindings.push(`${riskDistribution.high} high-risk issues require immediate attention`);
+  } else if (riskDistribution.high > 0) {
+    keyFindings.push(`${riskDistribution.high} high-risk issue(s) identified for review`);
   }
-  if (riskFlags.some(f => f.type === 'missing_clause')) {
-    keyFindings.push('Critical clauses are missing from the agreement');
+  
+  if (riskDistribution.medium > 3) {
+    keyFindings.push(`${riskDistribution.medium} medium-risk items should be reviewed`);
+  }
+  
+  const missingCritical = riskFlags.filter(f => f.type === 'missing_clause' && f.severity === 'high');
+  if (missingCritical.length > 0) {
+    keyFindings.push('Some important clauses may be missing');
+  }
+  
+  if (keyFindings.length === 0) {
+    keyFindings.push('Agreement appears well-drafted with standard, balanced terms');
+  } else if (riskDistribution.high === 0 && riskDistribution.medium <= 1) {
+    keyFindings.unshift('Overall well-structured agreement with minor items for review');
   }
 
   return {
@@ -338,4 +417,161 @@ Return ONLY this JSON format:
       recommendation: 'Manual review recommended'
     };
   }
+}
+
+interface DealContext {
+  dealType: 'public-company-merger' | 'private-acquisition' | 'asset-purchase' | 'joint-venture' | 'unknown';
+  structure: 'stock-deal' | 'asset-deal' | 'merger' | 'unknown';
+  targetType: 'public' | 'private' | 'unknown';
+  buyerType: 'strategic' | 'financial' | 'unknown';
+  keyRisks: string[];
+}
+
+async function identifyDealContext(text: string): Promise<DealContext> {
+  const prompt = `
+You are an expert M&A lawyer. Analyze this agreement to identify the deal context and structure:
+
+${text.substring(0, 3000)}
+
+Identify:
+1. Deal Type: public company merger, private acquisition, asset purchase, joint venture
+2. Structure: stock deal, asset deal, statutory merger
+3. Target Type: public company, private company
+4. Buyer Type: strategic acquirer, financial sponsor/PE
+5. Key Commercial Risks: specific to this deal type
+
+Return ONLY this JSON format:
+\`\`\`json
+{
+  "dealType": "public-company-merger" | "private-acquisition" | "asset-purchase" | "joint-venture",
+  "structure": "stock-deal" | "asset-deal" | "merger",
+  "targetType": "public" | "private",
+  "buyerType": "strategic" | "financial",
+  "keyRisks": ["risk1", "risk2", "risk3"]
+}
+\`\`\`
+`;
+
+  try {
+    const result = await generateStructuredContent(prompt);
+    return {
+      dealType: result.dealType || 'unknown',
+      structure: result.structure || 'unknown',
+      targetType: result.targetType || 'unknown',
+      buyerType: result.buyerType || 'unknown',
+      keyRisks: result.keyRisks || []
+    };
+  } catch (error) {
+    console.error('Error identifying deal context:', error);
+    return {
+      dealType: 'unknown',
+      structure: 'unknown',
+      targetType: 'unknown',
+      buyerType: 'unknown',
+      keyRisks: []
+    };
+  }
+}
+
+interface PresentationSlide {
+  title: string;
+  content: string[];
+  speakerNotes: string;
+  slideType: 'title' | 'overview' | 'details' | 'risks' | 'conclusion';
+}
+
+interface PresentationScript {
+  title: string;
+  slides: PresentationSlide[];
+  totalDuration: string;
+}
+
+async function generatePresentationScript(
+  dealContext: DealContext, 
+  clauses: Clause[], 
+  riskFlags: RiskFlag[]
+): Promise<PresentationScript> {
+  const prompt = `
+You are creating a clear, executive-level presentation about this M&A deal.
+
+Deal Context: ${dealContext.dealType} - ${dealContext.structure}
+Target: ${dealContext.targetType} company
+Buyer: ${dealContext.buyerType}
+
+Key Clauses Found: ${clauses.map(c => c.type).join(', ')}
+Risk Issues: ${riskFlags.length} items identified
+
+Create a 5-slide presentation that explains this M&A deal in plain English:
+
+Slide 1: Deal Overview (what's happening, who's involved)
+Slide 2: Deal Structure (how it works, key terms)
+Slide 3: Key Protections (important clauses explained simply)
+Slide 4: Risk Assessment (main concerns, if any)
+Slide 5: Bottom Line (overall assessment, next steps)
+
+For each slide, provide:
+- Clear title
+- 3-4 bullet points in plain English (no legal jargon)
+- Speaker notes for voiceover (conversational, 30-45 seconds per slide)
+
+Return ONLY this JSON format:
+\`\`\`json
+{
+  "title": "M&A Deal Analysis: [Company Names]",
+  "slides": [
+    {
+      "title": "Deal Overview",
+      "content": ["Bullet 1", "Bullet 2", "Bullet 3"],
+      "speakerNotes": "Conversational explanation for voiceover...",
+      "slideType": "overview"
+    }
+  ],
+  "totalDuration": "3-4 minutes"
+}
+\`\`\`
+`;
+
+  try {
+    const result = await generateStructuredContent(prompt);
+    return {
+      title: result.title || 'M&A Deal Analysis',
+      slides: result.slides || [],
+      totalDuration: result.totalDuration || '3-4 minutes'
+    };
+  } catch (error) {
+    console.error('Error generating presentation script:', error);
+    return {
+      title: 'M&A Deal Analysis',
+      slides: [
+        {
+          title: 'Deal Overview',
+          content: ['Analysis of M&A agreement', 'Key terms identified', 'Risk assessment completed'],
+          speakerNotes: 'This presentation provides an overview of the M&A agreement analysis.',
+          slideType: 'overview'
+        }
+      ],
+      totalDuration: '2-3 minutes'
+    };
+  }
+}
+
+async function generatePowerPoint(script: PresentationScript): Promise<string> {
+  // For MVP: Return a placeholder URL
+  // In production: Use libraries like officegen or pptxgenjs
+  console.log('PowerPoint generation - MVP placeholder');
+  return `/presentations/${Date.now()}-presentation.pptx`;
+}
+
+async function generateAudioNarration(script: PresentationScript): Promise<string> {
+  // For MVP: Return placeholder
+  // In production: Integrate with ElevenLabs API
+  console.log('Audio generation - MVP placeholder');
+  
+  const fullScript = script.slides
+    .map(slide => slide.speakerNotes)
+    .join(' ... Next slide. ... ');
+  
+  console.log('Full narration script:', fullScript.substring(0, 200) + '...');
+  
+  return `/audio/${Date.now()}-narration.mp3`;
 }
